@@ -1,0 +1,10 @@
+# НИКОГДА не коммитим захваты: в них личные секреты владельца —
+# x-vcs-hu-token головного устройства, SESSION-куки, minieye-license-token,
+# machine_id, а также весь трафик автомобиля.
+captures/
+*.pcap
+*.mitm
+*.har
+
+# Локальное
+.DS_Store
