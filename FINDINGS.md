@@ -250,3 +250,55 @@ Screen diagnostics, Full inspection, Navigation debugging, Language switch.
 Нажатие:   `adb shell input tap X Y`
 
 Разрешение экрана 2560x1600.
+
+## Application Manager — путь в обход верификатора
+
+Найден во ВТОРОМ инженерном меню (не в `softmanager`, а в CarDebug):
+
+    com.incall.apps.intelligenthmi/.module.cardebug.mvvm.v.activity.CarDebugActivity
+
+Заголовок окна: `Engineering Mode`. Вкладки: Vehicle Copy, File Verification,
+Debug Switch, Speed Test, Same Version Upgrade, **Application Manager**,
+USB Mode Switch.
+
+Свой лог пишет под тегом `[CaEngineeringMode]` (скобки входят в имя тега,
+поэтому `adb logcat -s` его НЕ берёт — фильтровать через grep).
+
+### Что умеет вкладка Application Manager
+
+| Поле | Значение |
+|---|---|
+| Server | 4 заводских сервера Changan + **Custom** |
+| Select application | `com.changan.acscenter`, `ACSRUN`, `ACSRuntime` |
+| Поля версий | Effective Version / Test version |
+| Кнопки | Upgrade now, Uninstall |
+
+`Custom` принимает произвольный адрес сервера. Подтверждено логом:
+
+    [ApplicationUpgradeFragment] confirmCustomServer customServer = http://192.168.2.1:8088
+
+Порядок работы: ГУ забирает с сервера список версий -> заполняет два поля ->
+пользователь выбирает версию -> Upgrade now качает и ставит. Без выбранной
+версии кнопка выдаёт toast `Please select the upgrade version`.
+
+Установщик здесь заводской, привилегированный — это и есть кандидат на обход
+проверки Vecentek, которая рубит все пути через `pm install`.
+
+### Где упёрлись
+
+Поля версий остаются пустыми. При выборе приложения появляется `Processing..`,
+но за списком версий ГУ к нашему серверу НЕ ОБРАЩАЕТСЯ: 0 запросов на 8088,
+0 SYN-пакетов на 192.168.2.1 по tcpdump, в mitmproxy за это время только
+фоновый трафик к Tencent.
+
+Непроверенная гипотеза: список версий тянется не с ГУ по Wi-Fi, а через
+телематический модуль (TBOX) по его собственной сотовой связи. Тогда адрес
+из нашей локальной сети до него недостижим и Custom бесполезен.
+
+Проверяется широким tcpdump: уходит ли от ГУ хоть одно соединение во время
+`Processing..`.
+
+### Инструмент
+
+`scripts/05-fakeserver.py` — логирующий HTTP-сервер, пишет метод, путь,
+заголовки и тело каждого запроса в `captures/appmgr-*.log`.
