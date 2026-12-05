@@ -326,3 +326,58 @@ USB Mode Switch.
 Лежит в `captures/IntelligentHMI.apk`, 159 МБ (captures/ в .gitignore).
 Разобрать `ApplicationUpgradeFragment` и найти, какой URL и порт он собирает
 из customServer и когда шлёт запрос.
+
+## Vecentek режет по вызывающему, а не по APK
+
+РЕШАЮЩИЙ ЭКСПЕРИМЕНТ: системный APK, подписанный самим Changan
+(`/system/app/HTMLViewer/HTMLViewer.apk`, вытащен с этой же ГУ), при попытке
+поставить обратно даёт ТУ ЖЕ ошибку:
+
+    INSTALL_FAILED_INVALID_APK: Vecentek failed to verify APK result
+
+Значит это НЕ проверка подписи и не белый список приложений. Блокируется сам
+вызов от пользователя `shell` (uid 2000).
+
+Перепробованы все кодовые пути установки Android 11 — результат одинаковый:
+
+    adb install                      -> Vecentek
+    adb install -t                   -> Vecentek
+    adb install -i <любой пакет>     -> Vecentek
+    adb install --incremental        -> Vecentek
+    adb install --no-streaming       -> push заблокирован
+    pm install /sdcard/...           -> Vecentek
+    pm install-create/write/commit   -> Vecentek
+    --install-reason                 -> Vecentek
+
+Имя установщика (`-i`) роли не играет: пробовали com.changan.appmarket,
+com.incall.apps.softmanager, com.vecentek.decoreapp, com.incall.apps.intelligenthmi.
+
+### Кто ставить МОЖЕТ
+
+Оба под `android.uid.system` (uid 1000) с `INSTALL_PACKAGES`:
+
+    com.changan.appmarket              /system/app/AppMarket/AppMarket.apk     45 МБ
+    com.incall.apps.softmanager        /system/app/IncallFota/IncallFota.apk   37 МБ
+
+Магазин ставит через ту же `android.content.pm.PackageInstaller`, что и мы
+(подтверждено строками в dex). Разница только в uid вызывающего.
+
+Сервер магазина: `huapp.sda.changan.com.cn` (в коде также pre-huapp и
+z1-pre-huapp). При запуске стучится на 146.103.89.54 и 183.66.200.209.
+
+### Путь через флешку — закрыт
+
+`IncallFota` умеет брать задания с USB: папка `/IncallUpgrade/`, архивы с
+`config.json` и `version.json`. Но рядом `usbEncryptType.txt` — пакеты
+шифруются. Это путь прошивки, он подписан, для APK не годится.
+Ручной `am broadcast MEDIA_MOUNTED` система отбивает: protected broadcast.
+
+### Что осталось
+
+Подменить ответ сервера магазина `huapp.sda.changan.com.cn`: отдать ему
+карточку приложения со ссылкой на наш APK. Тогда установку запустит сам
+магазин под uid 1000, и проверка Vecentek не сработает.
+
+Открытый вопрос: закреплён ли сертификат на huapp. Для vein2 закрепления НЕТ
+(доказано), для huapp2/mutsys/vboss2 ЕСТЬ. Проверяется запуском mitmproxy
+с `--allow-hosts` на huapp.
