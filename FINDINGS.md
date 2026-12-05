@@ -381,3 +381,125 @@ z1-pre-huapp). При запуске стучится на 146.103.89.54 и 183.
 Открытый вопрос: закреплён ли сертификат на huapp. Для vein2 закрепления НЕТ
 (доказано), для huapp2/mutsys/vboss2 ЕСТЬ. Проверяется запуском mitmproxy
 с `--allow-hosts` на huapp.
+
+---
+
+# РЕШЕНО: установка произвольных APK на ГУ
+
+Проверка Vecentek обойдена, `pm install` работает. Проверено установкой
+`DiPlay-0.2.21.apk` (`com.shihab.diplay`) — пакет лёг в `/data/app/`.
+
+## Две команды
+
+```
+adb shell setprop vecentek.model 1
+adb shell setprop debug.ro.debuggable 1
+adb install -r -g /путь/к/app.apk
+```
+
+Обе проперти НЕ персистентные: после перезагрузки ГУ их надо выставить
+заново (ADB после перезагрузки тоже надо включать заново — см. выше).
+
+## Почему это работает
+
+Проверка живёт не в приложении, а в прошивке: `/system/framework/services.jar`,
+патченный `com.android.server.pm.PackageInstallerSession`. Поэтому удаление
+`com.vecentek.decoreapp` (совет с XDA) ничего не даёт — это другой компонент.
+
+Условие целиком:
+
+```java
+boolean isDebug = verityUtil.isDebug();
+int model = SystemProperties.getInt("vecentek.model", 0);
+if (isDebug && model == 1) {
+    // проверка пропускается полностью
+} else if (verityUtil.isWhiteListApp(mPackageName)) {
+    // белый список
+} else if (!verityUtil.verity(mPackageName, apkPath)) {
+    throw new PackageManagerException(-2, "Vecentek failed to verify APK result");
+}
+```
+
+`APKVerityUtil` лежит в `/system/framework/ext.jar`,
+пакет `com.vecentek.storeverity`:
+
+```java
+public boolean isDebug() {
+    String tags = Build.TAGS;
+    return tags != null && tags.contains("test-keys") && checkForDangerousProps();
+}
+```
+
+Две дыры:
+
+1. **`ro.build.tags` на этой машине уже `test-keys`** — серийная прошивка
+   подписана тестовыми ключами, первая половина условия выполнена с завода.
+
+2. `checkForDangerousProps()` не читает проперть, а запускает `getprop`
+   и ищет ПОДСТРОКУ:
+
+   ```java
+   map.put("ro.debuggable", "1");
+   for (String line : propsReader())          // вывод `getprop`, разбитый по \n
+       for (String key : map.keySet())
+           if (line.contains(key) && line.contains("[" + map.get(key) + "]"))
+               z = true;
+   ```
+
+   Настоящий `ro.debuggable` равен 0 и read-only. Но подходит ЛЮБАЯ строка,
+   в которой есть и `ro.debuggable`, и `[1]`. Проперти с префиксом `debug.`
+   shell выставлять разрешено, поэтому `debug.ro.debuggable=1` даёт строку
+   `[debug.ro.debuggable]: [1]` — и проверка считает систему отладочной.
+
+`vecentek.model` оказалась доступна shell на запись напрямую.
+
+## Белый список
+
+```java
+static String[] whiteListPackages = {
+    "com.changan.acscenter",
+    "com.incall.apps.intelligenthmi",
+    "com.incall.apps.softmanager"
+};
+```
+
+Проверяется по имени пакета, без подписи. То есть APK с
+`package="com.changan.acscenter"` ставится вообще без всяких пропертей —
+запасной путь, если setprop где-то не сработает.
+
+## Третий путь: подделка подписи
+
+На случай, если первые два закроют. `verity()` ищет каталог с именем пакета
+в одном из пяти мест:
+
+```
+/data/data/com.changan.appmarket/files/download/
+/data/user/0/com.incall.apps.sdalauncher/app_apks/
+/data/user/0/com.changan.auto.devicemanagement/files/download/
+/fota/subMaster/
+/storage/emulated/0/Download/apps/        <- доступен shell на запись
+```
+
+Внутри ждёт два файла: `signed` (base64 подписи) и `appchangan.crt`.
+Сертификат должен быть выдан зашитым CA `CHANGAN Services CA` — подделать
+нельзя. Но привязки сертификата к имени пакета НЕТ: подойдёт любой
+настоящий `appchangan.crt`.
+
+А сама проверка подписи сломана:
+
+```java
+byte[] dec = VerifyByEDC.decryptWithPublicKey(sign, cert.getPublicKey());
+byte[] hash = getHash(hashHexBytes);
+return HexUtil.toHexString(dec).lastIndexOf(HexUtil.toHexString(hash)) != -1;
+```
+
+Это «сырая» RSA без разбора PKCS#1-паддинга, и результат ищется ПОДСТРОКОЙ.
+При открытой экспоненте e=3 это классическая подделка Блайхенбахера.
+Не проверялось: настоящий `appchangan.crt` в руки не попал, все пять
+каталогов shell'у читать запрещено.
+
+## Что это значит для безопасности
+
+Серийная прошивка подписана тестовыми ключами, а «проверка подписи
+приложений» снимается двумя `setprop` из обычного adb shell без root.
+Это дыра производителя, а не нашa находка; описано здесь как есть.
