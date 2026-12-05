@@ -212,3 +212,41 @@ vein2 в этот ритм не укладывается: срабатывает
 2. `com.changan.appmarket` — вендорский магазин, скорее всего только whitelist.
 3. Root ГУ — не пробовали. `ro.boot.verifiedbootstate=orange` (загрузчик
    разблокирован), то есть теоретически возможно.
+
+### Инженерное меню: установщика APK в нём нет
+
+Меню рисует `com.incall.apps.softmanager/.MainActivity` (работает под uid 1000,
+system). Иконки в лаунчере нет, запускается только так:
+
+    adb shell am start --display 0 -n com.incall.apps.softmanager/.MainActivity
+
+Разделы: Version number, LOG, USB switching, App navigation, Partition
+information, Scene reconstruction, Offline configuration, EDC diagnosis,
+Screen diagnostics, Full inspection, Navigation debugging, Language switch.
+
+`USB switching` -> кнопки `SWITCH TO USB FLASH DRIVE MODE` и `SWITCH TO ADB MODE`.
+Это и есть тот самый USB Mode Switch.
+
+`App navigation` — НЕ менеджер приложений, а набор отладочных кнопок: нативные
+настройки, диагностика TBOX, высота пневмоподвески, настройки журнала,
+переключение production/pre-production, логи QQ Music, калибровка.
+
+Установщика APK в меню нет НИ В ОДНОМ разделе. Системного установщика
+(`com.android.packageinstaller`) на экране тоже нет — активность стартует и
+молча закрывается.
+
+### Проверка Vecentek — локальная, не серверная
+
+Установка падает за 1 секунду (01:22:13 -> 01:22:14). Обращений к сети в этот
+момент нет: соединения с `8.154.32.10:443` идут фоном каждые ~30 с и к
+установке отношения не имеют (проверено по логу mitmproxy).
+
+Значит подменой ответа сервера, как со Staff Login, проверку НЕ обойти.
+Остаётся только root.
+
+### Полезное: ГУ управляется через ADB
+
+Скриншот:  `adb exec-out screencap -p > gu.png`
+Нажатие:   `adb shell input tap X Y`
+
+Разрешение экрана 2560x1600.
