@@ -52,7 +52,14 @@ if [ -n "$ADDON" ]; then
   ADDON_ARGS="-s $ADDON"
 fi
 
-VARIANT="${VARIANT:-1}" mitmdump $ADDON_ARGS \
+# Перехватываем ТОЛЬКО эндпоинт авторизации. Остальные хосты Changan
+# (mutsys, huapp2, vboss2) сертификат ПРОВЕРЯЮТ: если лезть и к ним,
+# у них валится хендшейк и ГУ начинает циклиться на переподключениях.
+ALLOW="${ALLOW:-vein2\.sda\.changan\.com\.cn}"
+echo ">> Перехватываем только: $ALLOW  (остальное проходит насквозь)"
+
+VARIANT="${VARIANT:-1}" MENU="${MENU:-empty}" mitmdump $ADDON_ARGS \
+  --allow-hosts "$ALLOW" \
   --set confdir="$CONFDIR" \
   --mode "transparent@$PORT" \
   --showhost \
