@@ -536,3 +536,70 @@ trap), а раздачу интернета на Mac, возможно, выкл
 
 Для установки APK перехват больше не нужен вовсе: Staff Login требовался
 только ради инженерного меню, а обход Vecentek работает из голого adb.
+
+## Обход слетает при перезагрузке: `scripts/07-restore.sh`
+
+Оба свойства — не `persist.*`. Init их при старте не восстанавливает, а
+`/data/local.prop` на user-билде не читается вовсе. Сделать обход
+постоянным без root нельзя: `init.rc` не переписать.
+
+Значит после каждого выключения машины цикл такой:
+
+1. Включить ADB через инженерное меню (он тоже выключается).
+2. `./scripts/07-restore.sh` — проставит свойства и перевыдаст права.
+
+Скрипт заодно показывает uptime ГУ: если времени мало, а свойства пустые,
+значит машину выключали.
+
+### Права на установку перезагрузку переживают
+
+AppOps хранятся в настройках системы, а не в свойствах, поэтому
+`REQUEST_INSTALL_PACKAGES` и `MANAGE_EXTERNAL_STORAGE` после перезагрузки
+остаются. Скрипт выдаёт их повторно только потому, что это идемпотентно и
+спасает при переустановке приложения — тогда AppOps сбрасываются в дефолт.
+
+## Установка APK прямо на ГУ, без Mac
+
+Диалог «For your security, your phone is not allowed to install unknown
+apps from this source» — это обычный Android, не Vecentek. Снимается:
+
+```
+adb shell appops set <пакет> REQUEST_INSTALL_PACKAGES allow
+```
+
+Проверка Vecentek живёт в `PackageInstallerSession` внутри system_server и
+смотрит только на свойства, а не на то, кто вызвал установку. Поэтому при
+активном обходе ставить APK может любое приложение, не только `adb`.
+
+### Файловый менеджер
+
+Своего на ГУ нет: в `pm list packages` по file/explorer только системные
+`com.android.externalstorage` и `com.android.sharedstoragebackup`.
+
+Поставлен **Material Files 1.7.5** с F-Droid (открытый исходник, прямая
+ссылка без Cloudflare — в отличие от APKMirror, который отдаёт 403 на curl):
+
+```
+curl -sL -o mf.apk https://f-droid.org/repo/me.zhanghai.android.files_40.apk
+adb install -r -g mf.apk
+adb shell appops set me.zhanghai.android.files REQUEST_INSTALL_PACKAGES allow
+adb shell appops set me.zhanghai.android.files MANAGE_EXTERNAL_STORAGE allow
+```
+
+`MANAGE_EXTERNAL_STORAGE` нужен, чтобы менеджер видел всю файловую систему,
+а не песочницу: после выдачи в нём появляются и `Root` (8.32 GB), и
+`Internal shared storage` (43.42 GB). Флешка подхватывается отдельным томом
+сама, настраивать ничего не нужно — но учти, что один USB-порт занят
+ADB-кабелем.
+
+### DiPlay обновляется сам
+
+У DiPlay включено «Check for updates in the background»: он раз в сутки
+смотрит релизы на GitHub и кладёт APK в `Download/DiPlay/`. Качать с Mac не
+нужно, ставится с диска ГУ:
+
+```
+adb shell pm install -r -g /storage/emulated/0/Download/DiPlay/DiPlay-0.2.22.apk
+```
+
+Так обновили 0.2.21 -> 0.2.22 (versionCode 40 -> 41).
